@@ -38,7 +38,7 @@
   ];
   // statDay/statMonth: ngày bắt đầu kỳ thống kê năm (mặc định 15/11: năm 2026 là 15/11/2025 – 14/11/2026).
   const defaultSettings = () => ({ alertDays: 10, statDay: 15, statMonth: 11, terms: DEFAULT_TERMS.map((t) => ({ ...t })) });
-  const APP_VERSION = '14'; // tăng cùng lúc với VERSION trong sw.js
+  const APP_VERSION = '15'; // tăng cùng lúc với VERSION trong sw.js
   const PBKDF2_ITER = 310000;
   const AUTO_LOCK_MS = 60 * 1000;
 
@@ -323,8 +323,21 @@
   }
 
   // ---------- Nghiệp vụ: thời hạn tạm giữ / tạm giam ----------
+  // Bị can đã xong giai đoạn điều tra: đã kết luận điều tra, đã kết luận điều tra bổ sung, đã chuyển truy tố / xét xử,
+  // hoặc đã đình chỉ. Khi đó không còn theo dõi hạn tạm giữ, tạm giam của giai đoạn điều tra.
+  function ketThucDieuTra(r) {
+    if (['ketluan', 'truyto', 'xetxu', 'dinhchi'].includes(r.giaiDoan)) return true;
+    if (r.giaiDoan === 'dtbs') return false;
+    const last = (r.dtbs || [])[(r.dtbs || []).length - 1];
+    if (last) return !!last.ngayKL;              // bị trả hồ sơ: còn điều tra bổ sung cho tới khi có kết luận bổ sung
+    if (r.ngayKLDT) return true;
+    const c = caseByName(r.vuAn);
+    return !!(c && c.ngayKLDT);                   // vụ án đã ghi ngày kết luận điều tra
+  }
+  // Đang bị tạm giữ, tạm giam trong giai đoạn điều tra (kể cả điều tra bổ sung): diện cần theo dõi hạn.
+  const dangGiam = (r) => GIAM_GIU.includes(r.bienPhap) && !ketThucDieuTra(r);
   function deadlineOf(r) {
-    if (!GIAM_GIU.includes(r.bienPhap) || r.giaiDoan === 'dinhchi') return null;
+    if (!dangGiam(r)) return null;
     const ds = [r.tgDen, ...(r.giaHan || []).map((g) => g.den)].filter(Boolean).sort();
     if (ds.length) return ds[ds.length - 1];
     // Chưa ghi "đến ngày": tính từ ngày bắt đầu + số ngày của loại thời hạn − 1.
@@ -333,8 +346,8 @@
     return days && base ? addDays(base, days - 1) : null;
   }
   // Hạn đang tạm tính từ ngày phê chuẩn lệnh: lệnh chỉ thi hành sau khi được phê chuẩn, nên hạn thật bằng hoặc muộn hơn hạn này.
-  const hanTamTinh = (r) => GIAM_GIU.includes(r.bienPhap) && !r.tgDen && !(r.giaHan || []).some((g) => g.den) && !r.tgTu && !r.ngayBat && !!r.ngayPCLenh && termDays(r.loaiHan) > 0;
-  const chuaCoHan = (r) => GIAM_GIU.includes(r.bienPhap) && r.giaiDoan !== 'dinhchi' && !deadlineOf(r);
+  const hanTamTinh = (r) => dangGiam(r) && !r.tgDen && !(r.giaHan || []).some((g) => g.den) && !r.tgTu && !r.ngayBat && !!r.ngayPCLenh && termDays(r.loaiHan) > 0;
+  const chuaCoHan = (r) => dangGiam(r) && !deadlineOf(r);
   function termDays(ten) {
     const t = (settings.terms || []).find((x) => x.ten === ten);
     return t && t.ngay > 0 ? t.ngay : 0;
@@ -396,7 +409,7 @@
 
   // ---------- Giao diện: các tab ----------
   function viewHome() {
-    const giam = records.filter((r) => GIAM_GIU.includes(r.bienPhap) && r.giaiDoan !== 'dinhchi');
+    const giam = records.filter(dangGiam);
     const ngoai = records.filter((r) => TAI_NGOAI.includes(r.bienPhap));
     const truyna = records.filter((r) => r.bienPhap === 'truyna');
     const kl = records.filter((r) => ['ketluan', 'truyto', 'xetxu'].includes(r.giaiDoan));
@@ -432,7 +445,7 @@
 
   const FILTERS = [
     ['all', 'Tất cả', () => true],
-    ['giam', 'Tạm giữ, tạm giam', (r) => GIAM_GIU.includes(r.bienPhap)],
+    ['giam', 'Tạm giữ, tạm giam', dangGiam],
     ['ngoai', 'Tại ngoại', (r) => TAI_NGOAI.includes(r.bienPhap)],
     ['truyna', 'Truy nã', (r) => r.bienPhap === 'truyna'],
     ['dieutra', 'Đang điều tra', (r) => r.giaiDoan === 'dieutra'],
@@ -536,7 +549,7 @@
     case: [['soQDKTVA', 'số QĐ khởi tố vụ án'], ['ngayKTVA', 'ngày khởi tố vụ án'], ['toiDanh', 'tội danh'], ['diaBan', 'địa bàn xảy ra']],
     person: [['ngaySinh', 'ngày sinh'], ['cccd', 'CCCD'], ['hktt', 'nơi thường trú'], ['toiDanh', 'tội danh'], ['soQDKTBC', 'số QĐ khởi tố bị can'], ['ngayKTBC', 'ngày khởi tố bị can'], ['vuAn', 'vụ án']],
   };
-  const missing = (kind, o) => (o ? [...NEED[kind].filter(([k]) => !o[k]).map(([, t]) => t), ...(kind === 'person' && GIAM_GIU.includes(o.bienPhap) && !o.tgDen ? [hanTamTinh(o) ? 'ngày bắt (hạn đang tạm tính từ ngày phê chuẩn lệnh)' : deadlineOf(o) ? null : 'ngày bắt và hạn tạm giam'].filter(Boolean) : [])] : []);
+  const missing = (kind, o) => (o ? [...NEED[kind].filter(([k]) => !o[k]).map(([, t]) => t), ...(kind === 'person' && dangGiam(o) && !o.tgDen ? [hanTamTinh(o) ? 'ngày bắt (hạn đang tạm tính từ ngày phê chuẩn lệnh)' : deadlineOf(o) ? null : 'ngày bắt và hạn tạm giam'].filter(Boolean) : [])] : []);
   function scanNote(what) {
     if (!ui.scan) return '';
     return `<div class="card pad scan-note" style="margin-top:10px"><b>Đã tự điền ${ui.scan.filled.length} mục từ văn bản — hãy kiểm tra lại từng mục trước khi lưu.</b>
@@ -755,6 +768,7 @@
         <div class="tags">${bpTag(r)}<span class="tag">${esc(GIAI_DOAN[r.giaiDoan] || '')}</span></div></div>
       ${d ? `<div class="deadline ${d.level}" style="margin-top:10px">${esc(d.text)} — hạn ${BIEN_PHAP[r.bienPhap].toLowerCase()} đến ${vn(d.date)}<small>${r.noiGiam ? 'Nơi giam giữ: ' + esc(r.noiGiam) : ''}</small>
         ${d.tam ? `<small>Tạm tính ${esc(r.loaiHan)} từ ngày Viện kiểm sát phê chuẩn lệnh (${vn(r.ngayPCLenh)}). Hạn thật tính từ ngày bắt nên bằng hoặc muộn hơn. Bấm Sửa và nhập "Ngày bắt / tạm giữ" để có hạn chính xác.</small>` : ''}</div>`
+      : GIAM_GIU.includes(r.bienPhap) && ketThucDieuTra(r) ? `<div class="deadline green" style="margin-top:10px">Đã kết thúc giai đoạn điều tra<small>Không còn tính hạn ${BIEN_PHAP[r.bienPhap].toLowerCase()} và không cảnh báo quá hạn. Nếu bị trả hồ sơ điều tra bổ sung, thêm lần điều tra bổ sung để theo dõi lại.</small></div>`
       : chuaCoHan(r) ? `<div class="deadline orange" style="margin-top:10px">Chưa có hạn ${BIEN_PHAP[r.bienPhap].toLowerCase()}<small>Bấm Sửa, nhập "Ngày bắt / tạm giữ" và chọn "Loại thời hạn" để app tính hạn và cảnh báo.</small></div>` : ''}
       ${block('Lý lịch', [
         kv('Tên gọi khác', r.tenKhac), kv('Giới tính', r.gioiTinh), kv('Ngày sinh', vn(r.ngaySinh)),
