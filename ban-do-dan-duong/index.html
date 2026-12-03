@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bản đồ AI dẫn đường</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: bình tĩnh, rõ ràng như biển báo giao thông Việt Nam.
+IDEA: bảng chỉ dẫn đường bộ — nền xanh dương, chữ trắng, mũi tên rõ.
+PICTURE: chính tấm bản đồ, chiếm trọn màn hình.
+COLOUR and TYPE: xanh biển báo #0057b8, vàng cảnh báo #ffc72c, đỏ cấm #d62828; Be Vietnam Pro.
+LAYOUT: bảng điều khiển bên trái (dưới cùng trên điện thoại), bản đồ phần còn lại.
+*/
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#11161d);--ink:light-dark(#121820,#e8edf3);--mute:light-dark(#5a6675,#9aa7b6);--line:light-dark(#dde3ea,#26303b);--blue:#0057b8;--yel:#ffc72c;--red:#d62828;--card:light-dark(#f4f7fa,#1a212b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Be Vietnam Pro",system-ui,sans-serif;display:grid;grid-template-columns:400px 1fr;overflow:hidden}
+#panel{display:flex;flex-direction:column;height:100vh;overflow:auto;border-right:1px solid var(--line)}
+header{background:var(--blue);color:#fff;padding:16px 18px}
+header h1{margin:0;font-size:22px;line-height:1.1;font-weight:800}
+header p{margin:4px 0 0;font-size:14px;opacity:.85}
+section{padding:14px 18px;border-bottom:1px solid var(--line)}
+label{font-size:13px;color:var(--mute);display:block;margin-bottom:4px}
+input,select,button{font:inherit;font-size:16px}
+input[type=text],input[type=number]{width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+input:focus-visible,button:focus-visible,select:focus-visible{outline:3px solid var(--yel);outline-offset:1px}
+.row{display:flex;gap:8px;align-items:center}
+.row>input{flex:1}
+button{min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;font-weight:600}
+button.pri{background:var(--blue);color:#fff;border-color:var(--blue)}
+button.ic{width:44px;padding:0;flex:none}
+.ai{display:flex;gap:8px}
+.ai input{flex:1}
+.hint{font-size:13px;color:var(--mute);margin:6px 0 0}
+.seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.seg button{border:0;border-radius:0;background:transparent;display:flex;gap:8px;align-items:center;justify-content:center}
+.seg button[aria-pressed=true]{background:var(--blue);color:#fff}
+.seg svg{width:22px;height:22px}
+.fields{display:grid;gap:10px;margin-top:12px}
+.opts{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;font-size:14px}
+.opts label{display:flex;gap:6px;align-items:center;color:var(--ink);font-size:14px;margin:0}
+.opts input{width:18px;height:18px}
+#msg{font-size:14px;padding:10px 12px;border-radius:10px;margin-top:10px;display:none}
+#msg.show{display:block}
+#msg.warn{background:light-dark(#fff4cf,#3a3110);color:light-dark(#5b4500,#ffe08a)}
+#msg.err{background:light-dark(#fde2e2,#3b1515);color:light-dark(#8a1010,#ffb3b3)}
+#msg.ok{background:light-dark(#e0efff,#11263f);color:light-dark(#073f80,#b7d6ff)}
+.alts{display:grid;gap:8px}
+.alt{text-align:left;padding:10px 12px;border-radius:12px;display:grid;grid-template-columns:1fr auto;gap:2px 10px;min-height:auto}
+.alt[aria-pressed=true]{border:2px solid var(--blue)}
+.alt b{font-size:20px;white-space:nowrap}
+.alt small{color:var(--mute);font-weight:400;grid-column:1/-1}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+.stat{background:var(--card);border-radius:10px;padding:8px 10px}
+.stat span{display:block;font-size:12px;color:var(--mute)}
+.stat b{white-space:nowrap}
+.tips{margin:10px 0 0;padding-left:18px;font-size:14px}
+.tips li{margin:3px 0}
+ol#steps{list-style:none;margin:0;padding:0}
+#steps li{display:grid;grid-template-columns:36px 1fr auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px dashed var(--line);cursor:pointer;font-size:15px}
+#steps li.cur{background:light-dark(#fff8dc,#2e2a14)}
+#steps .arr{width:32px;height:32px;border-radius:8px;background:var(--blue);color:#fff;display:grid;place-items:center}
+#steps .arr svg{width:22px;height:22px}
+#steps .d{font-size:13px;color:var(--mute);white-space:nowrap}
+h2{font-size:16px;margin:0 0 8px}
+#mapwrap{position:relative;height:100vh}
+#map{position:absolute;inset:0}
+#nav{position:absolute;left:12px;right:12px;top:12px;z-index:500;background:var(--blue);color:#fff;border-radius:14px;padding:12px 16px;display:none;grid-template-columns:52px 1fr auto;gap:12px;align-items:center;box-shadow:0 6px 20px #0005}
+#nav.show{display:grid}
+#nav .big{width:52px;height:52px;background:#fff2;border-radius:12px;display:grid;place-items:center}
+#nav .big svg{width:36px;height:36px}
+#nav b{font-size:20px;display:block;line-height:1.2}
+#nav button{background:var(--red);border:0;color:#fff}
+.foot{font-size:12px;color:var(--mute);padding:12px 18px}
+.pin{width:26px;height:26px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:3px solid #fff;box-shadow:0 2px 6px #0006}
+.me{width:18px;height:18px;border-radius:50%;background:var(--blue);border:3px solid #fff;box-shadow:0 0 0 6px #0057b844}
+@media(max-width:800px){
+ body{grid-template-columns:1fr;grid-template-rows:48vh 1fr;overflow:auto}
+ #mapwrap{grid-row:1;height:48vh}
+ #panel{grid-row:2;height:auto;border-right:0}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<aside id="panel">
+ <header><h1>Bản đồ AI dẫn đường</h1><p>Ô tô &amp; xe máy trên toàn Việt Nam</p></header>
+
+ <section>
+  <label for="ask">Hỏi trợ lý AI (gõ hoặc nói)</label>
+  <form class="ai" id="aiForm">
+   <input type="text" id="ask" placeholder="Từ chợ Bến Thành đến sân bay Tân Sơn Nhất bằng xe máy" autocomplete="off">
+   <button type="button" class="ic" id="mic" title="Nói bằng giọng" aria-label="Nói bằng giọng"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1A7 7 0 0 0 19 11z"/></svg></button>
+   <button class="pri" type="submit">Đi</button>
+  </form>
+  <p class="hint">Ví dụ: “đi Hồ Gươm bằng ô tô, tránh cao tốc”, “từ Đà Nẵng tới Hội An xe máy”, “về nhà ga Huế”.</p>
+ </section>
+
+ <section>
+  <div class="seg" role="group" aria-label="Phương tiện">
+   <button type="button" data-v="bike" aria-pressed="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 18a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm0-1.6a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8zM19 18a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm0-1.6a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8zM14 5h3l2.6 6.3-1.5.6L16.6 8H15l-2.5 6H8.7a3.7 3.7 0 0 0-1.4-2.4L9 10h4z"/></svg>Xe máy</button>
+   <button type="button" data-v="car" aria-pressed="false"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 11l1.7-4.6A2 2 0 0 1 8.6 5h6.8a2 2 0 0 1 1.9 1.4L19 11a2 2 0 0 1 2 2v4h-2v1.5a1.5 1.5 0 0 1-3 0V17H8v1.5a1.5 1.5 0 0 1-3 0V17H3v-4a2 2 0 0 1 2-2zm2.2 0h9.6l-1.3-3.6a.6.6 0 0 0-.6-.4H9.1a.6.6 0 0 0-.6.4zM6.5 15a1.3 1.3 0 1 0 0-2.6 1.3 1.3 0 0 0 0 2.6zm11 0a1.3 1.3 0 1 0 0-2.6 1.3 1.3 0 0 0 0 2.6z"/></svg>Ô tô</button>
+  </div>
+  <form class="fields" id="routeForm">
+   <div><label for="from">Điểm đi</label>
+    <div class="row"><input type="text" id="from" placeholder="Vị trí của tôi hoặc địa chỉ" autocomplete="off"><button type="button" class="ic" id="gps" title="Dùng vị trí hiện tại" aria-label="Dùng vị trí hiện tại"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm9 3h-2.1A7 7 0 0 0 13 5.1V3h-2v2.1A7 7 0 0 0 5.1 11H3v2h2.1a7 7 0 0 0 5.9 5.9V21h2v-2.1a7 7 0 0 0 5.9-5.9H21zm-9 6a5 5 0 1 1 0-10 5 5 0 0 1 0 10z"/></svg></button></div></div>
+   <div><label for="to">Điểm đến</label>
+    <div class="row"><input type="text" id="to" placeholder="Ví dụ: Lăng Bác, Hà Nội" autocomplete="off"><button type="button" class="ic" id="swap" title="Đảo chiều" aria-label="Đảo chiều">⇅</button></div></div>
+   <div class="opts">
+    <label><input type="checkbox" id="avMw"> Tránh cao tốc</label>
+    <label><input type="checkbox" id="rush" checked> Tính giờ cao điểm</label>
+   </div>
+   <button class="pri" type="submit">Tìm đường</button>
+  </form>
+  <div id="msg" role="status"></div>
+ </section>
+
+ <section id="resSec" hidden>
+  <h2>Các tuyến gợi ý</h2>
+  <div class="alts" id="alts"></div>
+  <div class="stats" id="stats"></div>
+  <ul class="tips" id="tips"></ul>
+  <div class="row" style="margin-top:12px">
+   <button class="pri" id="startNav" type="button" style="flex:1">Bắt đầu dẫn đường</button>
+   <button id="speak" type="button">Đọc tuyến</button>
+  </div>
+ </section>
+
+ <section id="stepSec" hidden>
+  <h2>Chỉ dẫn từng bước</h2>
+  <ol id="steps"></ol>
+ </section>
+
+ <section>
+  <label for="fuel">Giá xăng (đồng/lít) – để ước tính chi phí</label>
+  <input type="number" id="fuel" min="0" step="100" value="21000">
+ </section>
+ <p class="foot">Dữ liệu bản đồ © OpenStreetMap. Tìm đường: OSRM. Thời gian là ước tính, luôn tuân thủ biển báo và hướng dẫn của CSGT tại hiện trường.</p>
+</aside>
+
+<main id="mapwrap">
+ <div id="map" aria-label="Bản đồ"></div>
+ <div id="nav" role="status" aria-live="polite">
+  <div class="big" id="navIc"></div>
+  <div><b id="navTxt">—</b><span id="navSub"></span></div>
+  <button type="button" id="stopNav">Dừng</button>
+ </div>
+</main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const OSRM = {car:'https://routing.openstreetmap.de/routed-car/route/v1/driving/', bike:'https://routing.openstreetmap.de/routed-bike/route/v1/driving/'};
+const MW = /cao tốc|expressway|^CT[\s.\d]/i;
+const state = {veh:'bike', from:null, to:null, routes:[], sel:0, me:null, watch:null, navStep:0, layers:[]};
+
+/* ---------- Bản đồ ---------- */
+const map = L.map('map', {zoomControl:true}).setView([16.2, 106.5], 6);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'© OpenStreetMap'}).addTo(map);
+const pin = c => L.divIcon({className:'', html:`<div class="pin" style="background:${c}"></div>`, iconSize:[26,26], iconAnchor:[13,26]});
+const meIcon = L.divIcon({className:'', html:'<div class="me"></div>', iconSize:[18,18], iconAnchor:[9,9]});
+let mFrom, mTo, mMe;
+map.on('contextmenu', e => setPoint('to', e.latlng.lat, e.latlng.lng, `${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`));
+map.on('click', e => { if (!state.from) setPoint('from', e.latlng.lat, e.latlng.lng, `${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`); else if (!state.to) setPoint('to', e.latlng.lat, e.latlng.lng, `${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`); });
+
+function setPoint(k, lat, lon, label){
+  state[k] = {lat, lon, label};
+  $(k).value = label;
+  const m = L.marker([lat, lon], {icon: pin(k==='from' ? '#0057b8' : '#d62828'), draggable:true}).bindTooltip(k==='from'?'Điểm đi':'Điểm đến');
+  m.on('dragend', () => { const p = m.getLatLng(); state[k] = {lat:p.lat, lon:p.lng, label:`${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`}; $(k).value = state[k].label; if (state.from && state.to) route(); });
+  if (k==='from'){ mFrom && mFrom.remove(); mFrom = m.addTo(map); } else { mTo && mTo.remove(); mTo = m.addTo(map); }
+  if (state.from && state.to) route(); else map.setView([lat, lon], 14);
+}
+
+function msg(t, cls='ok'){ const m = $('msg'); m.textContent = t; m.className = t ? 'show '+cls : ''; }
+
+/* ---------- Tìm địa chỉ (chỉ trong Việt Nam) ---------- */
+async function geocode(q){
+  const near = state.me ? `&viewbox=${state.me.lon-1},${state.me.lat+1},${state.me.lon+1},${state.me.lat-1}` : '';
+  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&accept-language=vi&limit=1&q=${encodeURIComponent(q)}${near}`);
+  const d = await r.json();
+  if (!d.length) throw new Error(`Không tìm thấy “${q}” tại Việt Nam`);
+  return {lat:+d[0].lat, lon:+d[0].lon, label: d[0].display_name.split(',').slice(0,3).join(',')};
+}
+function locate(){
+  return new Promise((ok, no) => {
+    if (!navigator.geolocation) return no(new Error('Trình duyệt không hỗ trợ định vị'));
+    navigator.geolocation.getCurrentPosition(p => {
+      state.me = {lat:p.coords.latitude, lon:p.coords.longitude};
+      mMe && mMe.remove(); mMe = L.marker([state.me.lat, state.me.lon], {icon:meIcon}).addTo(map);
+      ok({...state.me, label:'Vị trí của tôi'});
+    }, () => no(new Error('Không lấy được vị trí – hãy cho phép định vị hoặc nhập địa chỉ')), {enableHighAccuracy:true, timeout:10000});
+  });
+}
+const isMe = s => !s || /^(vị trí (của )?tôi|vi tri cua toi|đây|chỗ tôi|ở đây)$/i.test(s.trim());
+async function resolve(text){ return isMe(text) ? locate() : geocode(text); }
+
+/* ---------- Trợ lý AI: hiểu câu lệnh tiếng Việt ---------- */
+const plain = s => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/đ/g,'d');
+function parse(text){
+  const p = plain(text), out = {veh:null, avoidMw:null, from:null, to:null};
+  if (/xe may|xe tay ga|moto|xe so|\bscooter|motor/.test(p)) out.veh = 'bike';
+  if (/o ?to|oto|xe hoi|xe con|taxi|\bcar\b|xe 4 banh|xe bon banh/.test(p)) out.veh = 'car';
+  if (/tranh (duong )?cao toc|khong (di )?cao toc|khong di duong cao toc/.test(p)) out.avoidMw = true;
+  if (/(di|qua|theo) (duong )?cao toc|nhanh nhat/.test(p) && out.veh==='car') out.avoidMw = false;
+  // Cắt bỏ phần phương tiện / tuỳ chọn ở cuối câu, giữ nguyên dấu ở phần địa danh
+  const cut = text.replace(/[,.]?\s*(bằng|bang|đi bằng|di bang|với|voi|tránh|tranh|không đi|khong di|qua đường|qua duong|nhanh nhất|nhanh nhat)\b.*$/i, '')
+                  .replace(/\s*(xe máy|xe may|ô tô|o to|oto|xe hơi|xe hoi|taxi)\s*$/i, '').trim();
+  const m = cut.match(/^(?:chỉ đường|chi duong|dẫn đường|dan duong|tìm đường|tim duong|đi|di)?\s*(?:từ|tu)\s+(.+?)\s+(?:đến|den|tới|toi|về|ve|ra|vào|vao|sang)\s+(.+)$/i);
+  if (m){ out.from = m[1].trim(); out.to = m[2].trim(); return out; }
+  const n = cut.match(/^(?:chỉ đường|chi duong|dẫn đường|dan duong|tìm đường|tim duong|cho tôi|cho toi|tôi muốn|toi muon)?\s*(?:đi|di)?\s*(?:đến|den|tới|toi|về|ve|ra|vào|vao|sang)?\s*(.+)$/i);
+  if (n && n[1]) out.to = n[1].trim();
+  return out;
+}
+$('aiForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const t = $('ask').value.trim(); if (!t) return;
+  const r = parse(t);
+  if (r.veh) setVeh(r.veh, false);
+  if (r.avoidMw !== null) $('avMw').checked = r.avoidMw;
+  if (!r.to){ msg('Mình chưa hiểu điểm đến. Thử: “từ A đến B bằng xe máy”.', 'warn'); return; }
+  msg(`Đã hiểu: ${r.from ? 'từ “'+r.from+'” ' : 'từ vị trí của bạn '}đến “${r.to}” bằng ${state.veh==='bike'?'xe máy':'ô tô'}. Đang tìm…`);
+  $('from').value = r.from || 'Vị trí của tôi'; $('to').value = r.to;
+  go();
+});
+
+/* ---------- Giọng nói ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+$('mic').addEventListener('click', () => {
+  if (!SR){ msg('Trình duyệt này chưa hỗ trợ nhận giọng nói (hãy dùng Chrome).', 'warn'); return; }
+  const rec = new SR(); rec.lang = 'vi-VN'; rec.interimResults = false;
+  rec.onresult = ev => { $('ask').value = ev.results[0][0].transcript; $('aiForm').requestSubmit(); };
+  rec.onerror = () => msg('Không nghe rõ, bạn thử nói lại nhé.', 'warn');
+  msg('Đang nghe… hãy nói điểm đến của bạn.'); rec.start();
+});
+function say(t){
+  try { if (!speechSynthesis) return; speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang = 'vi-VN';
+    const v = speechSynthesis.getVoices().find(v => v.lang.startsWith('vi')); if (v) u.voice = v; speechSynthesis.speak(u); } catch {}
+}
+
+/* ---------- Tìm đường ---------- */
+function setVeh(v, reroute=true){
+  state.veh = v;
+  document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v===v));
+  if (v==='bike') $('avMw').checked = true;
+  if (reroute && state.from && state.to) route();
+}
+document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => setVeh(b.dataset.v)));
+$('avMw').addEventListener('change', () => { if (state.veh==='bike' && !$('avMw').checked){ $('avMw').checked = true; msg('Xe máy không được đi vào đường cao tốc theo quy định.', 'warn'); } else if (state.from && state.to) route(); });
+$('rush').addEventListener('change', () => state.routes.length && show());
+$('fuel').addEventListener('input', () => state.routes.length && show());
+$('swap').addEventListener('click', () => { [state.from, state.to] = [state.to, state.from]; const a = $('from').value; $('from').value = $('to').value; $('to').value = a; mFrom && mFrom.remove(); mTo && mTo.remove(); mFrom = mTo = null; ['from','to'].forEach(k => state[k] && setPoint(k, state[k].lat, state[k].lon, state[k].label)); });
+$('gps').addEventListener('click', async () => { try { const p = await locate(); setPoint('from', p.lat, p.lon, p.label); } catch(e){ msg(e.message, 'err'); } });
+$('routeForm').addEventListener('submit', e => { e.preventDefault(); go(); });
+
+async function go(){
+  try {
+    if (!$('to').value.trim()){ msg('Hãy nhập điểm đến.', 'warn'); return; }
+    msg('Đang tìm địa điểm…');
+    const [f, t] = await Promise.all([resolve($('from').value), resolve($('to').value)]);
+    state.from = f; state.to = t;
+    mFrom && mFrom.remove(); mTo && mTo.remove();
+    mFrom = L.marker([f.lat,f.lon], {icon:pin('#0057b8')}).addTo(map); mTo = L.marker([t.lat,t.lon], {icon:pin('#d62828')}).addTo(map);
+    await route();
+  } catch(e){ msg(e.message, 'err'); }
+}
+
+const usesMw = r => r.legs.some(l => l.steps.some(s => MW.test(s.name||'') || MW.test(s.ref||'')));
+async function fetchRoutes(profile){
+  const {from:f, to:t} = state;
+  const r = await fetch(`${OSRM[profile]}${f.lon},${f.lat};${t.lon},${t.lat}?overview=full&geometries=geojson&steps=true&alternatives=3`);
+  const d = await r.json();
+  if (d.code !== 'Ok') throw new Error('Không tìm được đường đi giữa hai điểm này');
+  return d.routes;
+}
+async function route(){
+  try {
+    msg('Đang tính toán tuyến đường…');
+    let rs = await fetchRoutes('car'), note = '';
+    rs.forEach(r => r.mw = usesMw(r));
+    if ($('avMw').checked){
+      const ok = rs.filter(r => !r.mw);
+      if (ok.length) rs = ok;
+      else {
+        // Mọi tuyến ô tô đều qua cao tốc → dùng mạng đường không có cao tốc
+        const b = await fetchRoutes('bike');
+        b.forEach(r => { r.mw = false; r.duration = r.distance / (state.veh==='bike' ? 9.7 : 11.1); r.est = true; });
+        rs = b; note = 'Đã chọn đường không qua cao tốc; thời gian được ước tính theo tốc độ trung bình.';
+      }
+    }
+    state.routes = rs; state.sel = 0;
+    show();
+    msg(note || `Tìm thấy ${rs.length} tuyến cho ${state.veh==='bike'?'xe máy':'ô tô'}.`, note ? 'warn' : 'ok');
+  } catch(e){ msg(e.message, 'err'); }
+}
+
+/* ---------- Ước tính thông minh ---------- */
+function rushFactor(){
+  if (!$('rush').checked) return 1;
+  const d = new Date(), h = d.getHours() + d.getMinutes()/60, wk = d.getDay()%6 !== 0;
+  const peak = wk && ((h>=6.5 && h<=8.75) || (h>=16.5 && h<=19.25));
+  return peak ? (state.veh==='car' ? 1.6 : 1.3) : (h>=22 || h<5 ? 0.9 : 1.1);
+}
+const fmtT = s => { const m = Math.round(s/60); return m < 60 ? `${m} phút` : `${Math.floor(m/60)} giờ ${m%60} phút`; };
+const fmtD = m => m < 1000 ? `${Math.round(m/10)*10} m` : `${(m/1000).toFixed(m<10000?1:0)} km`;
+const vnd = n => Math.round(n/1000)*1000;
+const time = r => r.duration * rushFactor();
+
+function show(){
+  state.layers.forEach(l => l.remove()); state.layers = [];
+  const rs = state.routes;
+  rs.forEach((r, i) => { if (i!==state.sel) state.layers.push(L.geoJSON(r.geometry, {style:{color:'#7d8a99', weight:6, opacity:.7}}).on('click', () => { state.sel = i; show(); }).addTo(map)); });
+  const r = rs[state.sel];
+  state.layers.push(L.geoJSON(r.geometry, {style:{color:'#ffffff', weight:10, opacity:.9}}).addTo(map));
+  const main = L.geoJSON(r.geometry, {style:{color: state.veh==='bike' ? '#0057b8' : '#d62828', weight:6}}).addTo(map);
+  state.layers.push(main);
+  map.fitBounds(main.getBounds(), {padding:[40,40]});
+
+  $('resSec').hidden = false; $('stepSec').hidden = false;
+  $('alts').innerHTML = rs.map((x, i) => {
+    const via = [...new Set(x.legs[0].steps.map(s => s.name).filter(Boolean))].slice(0,3);
+    return `<button type="button" class="alt" data-i="${i}" aria-pressed="${i===state.sel}"><span>${i===0?'Nhanh nhất':'Tuyến '+(i+1)}${x.mw?' · có cao tốc':''}</span><b>${fmtT(time(x))}</b><small>${fmtD(x.distance)} · qua ${esc(via.join(', ') || 'đường địa phương')}</small></button>`;
+  }).join('');
+  document.querySelectorAll('.alt').forEach(b => b.addEventListener('click', () => { state.sel = +b.dataset.i; show(); }));
+
+  const km = r.distance/1000, lit = km * (state.veh==='bike' ? 2.2 : 7.5)/100, cost = lit * (+$('fuel').value || 0);
+  const arrive = new Date(Date.now() + time(r)*1000);
+  $('stats').innerHTML = `<div class="stat"><span>Đến nơi lúc</span><b>${arrive.toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'})}</b></div>
+   <div class="stat"><span>Xăng ước tính</span><b>${lit.toFixed(1)} lít</b></div>
+   <div class="stat"><span>Chi phí xăng</span><b>${vnd(cost).toLocaleString('vi-VN')} đ</b></div>`;
+
+  const tips = [], f = rushFactor();
+  if (f > 1.2) tips.push(`Đang giờ cao điểm: thời gian đã cộng thêm khoảng ${Math.round((f-1)*100)}% do kẹt xe.`);
+  if (state.veh==='bike'){
+    if (km > 150) tips.push('Quãng đường dài cho xe máy: nên nghỉ mỗi 1–1,5 giờ, kiểm tra lốp và xăng.');
+    tips.push('Đội mũ bảo hiểm cài quai, đi đúng làn xe máy và không vào đường cao tốc.');
+  } else {
+    if (r.mw) tips.push('Tuyến có đoạn cao tốc: giữ khoảng cách an toàn, chú ý tốc độ tối đa và tối thiểu trên biển báo.');
+    tips.push('Nội đô Hà Nội, TP.HCM có nhiều phố cấm ô tô theo giờ hoặc một chiều – chú ý biển báo thực tế.');
+  }
+  if (new Date().getHours() >= 18 || new Date().getHours() < 6) tips.push('Trời tối: bật đèn chiếu gần, giảm tốc khi qua khu dân cư.');
+  if (r.est) tips.push('Tuyến thay thế lấy từ mạng đường nhỏ, có thể chưa tối ưu.');
+  $('tips').innerHTML = tips.map(t => `<li>${esc(t)}</li>`).join('');
+
+  $('steps').innerHTML = r.legs[0].steps.map((s, i) => `<li data-i="${i}"><span class="arr">${arrow(s.maneuver)}</span><span>${esc(instr(s))}</span><span class="d">${s.distance >= 1 ? fmtD(s.distance) : ''}</span></li>`).join('');
+  document.querySelectorAll('#steps li').forEach(li => li.addEventListener('click', () => { const s = r.legs[0].steps[+li.dataset.i]; map.setView([s.maneuver.location[1], s.maneuver.location[0]], 17); say(instr(s)); }));
+}
+
+/* ---------- Chỉ dẫn tiếng Việt ---------- */
+const DIR = {'uturn':'quay đầu', 'sharp right':'rẽ gắt sang phải', 'right':'rẽ phải', 'slight right':'chếch sang phải', 'straight':'đi thẳng', 'slight left':'chếch sang trái', 'left':'rẽ trái', 'sharp left':'rẽ gắt sang trái'};
+function instr(s){
+  const m = s.maneuver, on = s.name ? ` vào ${s.name}` : '', d = DIR[m.modifier] || 'đi tiếp', cap = t => t[0].toUpperCase() + t.slice(1);
+  switch (m.type){
+    case 'depart': return `Xuất phát${s.name ? ' trên ' + s.name : ''}`;
+    case 'arrive': return 'Đã đến nơi' + (m.modifier && /left|right/.test(m.modifier) ? `, điểm đến ở bên ${/left/.test(m.modifier)?'trái':'phải'}` : '');
+    case 'roundabout': case 'rotary': return `Vào vòng xuyến, ra ở lối ra thứ ${m.exit || 1}${on}`;
+    case 'roundabout turn': return `Tại vòng xuyến, ${d}${on}`;
+    case 'merge': return `Nhập làn${on}`;
+    case 'on ramp': return `Đi vào đường dẫn${on}`;
+    case 'off ramp': return `Rời khỏi bằng lối ra${on}`;
+    case 'fork': return `Tại ngã ba, đi theo nhánh ${/left/.test(m.modifier)?'bên trái':/right/.test(m.modifier)?'bên phải':'giữa'}${on}`;
+    case 'end of road': return `Cuối đường, ${d}${on}`;
+    case 'new name': case 'continue': return `Tiếp tục ${m.modifier==='straight'||!m.modifier?'đi thẳng':d}${on}`;
+    default: return cap(d) + on;
+  }
+}
+function arrow(m){
+  const t = m.type==='arrive' ? 'flag' : m.type==='depart' ? 'up' : (m.modifier||'straight');
+  const rot = {'uturn':180,'sharp right':135,'right':90,'slight right':45,'straight':0,'up':0,'slight left':-45,'left':-90,'sharp left':-135}[t];
+  if (t==='flag') return '<svg viewBox="0 0 24 24" fill="#fff"><path d="M6 3h2v18H6zm3 1h10l-2.5 4L19 12H9z"/></svg>';
+  return `<svg viewBox="0 0 24 24" fill="#fff" style="transform:rotate(${rot||0}deg)"><path d="M12 3l7 8h-5v10h-4V11H5z"/></svg>`;
+}
+$('speak').addEventListener('click', () => { const r = state.routes[state.sel]; if (r) say(`Quãng đường ${fmtD(r.distance)}, khoảng ${fmtT(time(r))}. ${r.legs[0].steps.slice(0,3).map(instr).join('. ')}`); });
+
+/* ---------- Dẫn đường trực tiếp theo GPS ---------- */
+const dist = (a, b) => { const R=6371e3, t=Math.PI/180, x=(b[1]-a[1])*t*Math.cos((a[0]+b[0])*t/2), y=(b[0]-a[0])*t; return R*Math.hypot(x,y); };
+$('startNav').addEventListener('click', () => {
+  const r = state.routes[state.sel]; if (!r) return;
+  if (!navigator.geolocation){ msg('Thiết bị không hỗ trợ GPS.', 'err'); return; }
+  state.navStep = 1; let spoken = -1;
+  $('nav').classList.add('show');
+  const steps = r.legs[0].steps;
+  const upd = () => { const s = steps[Math.min(state.navStep, steps.length-1)]; $('navIc').innerHTML = arrow(s.maneuver); $('navTxt').textContent = instr(s);
+    document.querySelectorAll('#steps li').forEach(li => li.classList.toggle('cur', +li.dataset.i===state.navStep)); };
+  upd(); say(`Bắt đầu dẫn đường. ${instr(steps[0])}`);
+  state.watch = navigator.geolocation.watchPosition(p => {
+    const here = [p.coords.latitude, p.coords.longitude];
+    mMe && mMe.remove(); mMe = L.marker(here, {icon:meIcon}).addTo(map); map.setView(here, 17);
+    const s = steps[Math.min(state.navStep, steps.length-1)], d = dist(here, [s.maneuver.location[1], s.maneuver.location[0]]);
+    $('navSub').textContent = `Còn ${fmtD(d)}`;
+    if (d < 250 && spoken !== state.navStep){ spoken = state.navStep; say(`${fmtD(d)} nữa, ${instr(s)}`); }
+    if (d < 25 && state.navStep < steps.length-1){ state.navStep++; upd(); }
+    const off = r.geometry.coordinates.reduce((m, c) => Math.min(m, dist(here, [c[1], c[0]])), Infinity);
+    if (off > 80){ say('Bạn đã đi lệch tuyến, đang tìm đường mới'); state.from = {lat:here[0], lon:here[1], label:'Vị trí của tôi'}; navigator.geolocation.clearWatch(state.watch); route().then(() => $('startNav').click()); }
+  }, () => msg('Mất tín hiệu GPS.', 'warn'), {enableHighAccuracy:true, maximumAge:2000});
+});
+$('stopNav').addEventListener('click', () => { navigator.geolocation.clearWatch(state.watch); $('nav').classList.remove('show'); speechSynthesis && speechSynthesis.cancel(); });
+
+msg('Nhập câu hỏi cho trợ lý, điền điểm đi/đến, hoặc chạm lên bản đồ để chọn điểm.');
+}
+</script>
+</body>
+</html>
